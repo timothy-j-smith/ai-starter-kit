@@ -1,0 +1,298 @@
+#!/usr/bin/env bash
+# Keep agent skills, plugins and MCP config in sync across machines.
+# Usage: agents <install|update|status|link|help> [--dry-run]
+set -euo pipefail
+
+AGENTS_HOME="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+# shellcheck source=../manifest.sh
+source "$AGENTS_HOME/manifest.sh"
+
+DRY_RUN=0
+CURSOR_DIR="$HOME/.cursor"
+CLAUDE_SKILLS_DIR="$HOME/.claude/skills"
+GLOBAL_AGENT_SKILLS_DIR="$HOME/.agents/skills"
+CURSOR_PLUGIN_CACHE="$CURSOR_DIR/plugins/cache/cursor-public"
+BIN_LINK="$HOME/.local/bin/agents"
+
+if [ -t 1 ]; then
+  GREEN=$'\033[32m' YELLOW=$'\033[33m' RED=$'\033[31m' BOLD=$'\033[1m' RESET=$'\033[0m'
+else
+  GREEN="" YELLOW="" RED="" BOLD="" RESET=""
+fi
+
+ok()      { printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$*"; }
+warn()    { printf '  %s!%s %s\n' "$YELLOW" "$RESET" "$*"; }
+fail()    { printf '  %s✗%s %s\n' "$RED" "$RESET" "$*"; }
+section() { printf '\n%s%s%s\n' "$BOLD" "$*" "$RESET"; }
+die()     { printf '%serror:%s %s\n' "$RED" "$RESET" "$*" >&2; exit 1; }
+have()    { command -v "$1" >/dev/null 2>&1; }
+
+run() {
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  + %s\n' "$*"
+  else
+    "$@"
+  fi
+}
+
+run_quiet() {
+  if [ "$DRY_RUN" = 1 ]; then
+    run "$@"
+  else
+    "$@" >/dev/null
+  fi
+}
+
+# --- install steps ----------------------------------------------------------
+
+install_matt_cursor() {
+  section "Matt Pocock skills → Cursor (~/.agents/skills)"
+  have npx || die "npx not found; install Node.js first (brew install node)"
+  run_quiet npx -y skills@latest add "$MATT_REPO" -g -a cursor -y -s "${MATT_SKILLS[@]}"
+  ok "${#MATT_SKILLS[@]} skills installed or refreshed"
+}
+
+install_claude() {
+  section "Claude Code plugins"
+  if ! have claude; then
+    warn "claude not found; skipping (install: curl -fsSL https://claude.ai/install.sh | bash)"
+    return
+  fi
+
+  local marketplaces plugins entry name source
+  marketplaces="$(claude plugin marketplace list 2>/dev/null || true)"
+  for entry in "${CLAUDE_MARKETPLACES[@]}"; do
+    name="${entry%%|*}"
+    source="${entry#*|}"
+    if printf '%s' "$marketplaces" | grep -q "❯ $name\$"; then
+      ok "marketplace $name"
+    else
+      run claude plugin marketplace add "$source"
+    fi
+  done
+
+  plugins="$(claude plugin list 2>/dev/null || true)"
+  for entry in "${CLAUDE_PLUGINS[@]}"; do
+    if printf '%s' "$plugins" | grep -q "❯ $entry\$"; then
+      ok "$entry"
+    else
+      run claude plugin install "$entry"
+    fi
+  done
+}
+
+# Personal skills live in ~/.claude/skills: Claude Code reads it, and Cursor reads
+# it too for compatibility, so one copy serves both without duplicates.
+link_personal_skills() {
+  section "My own skills (this folder → ~/.claude/skills)"
+  run mkdir -p "$CLAUDE_SKILLS_DIR"
+  local found=0 dir name target
+  for dir in "$AGENTS_HOME"/skills/*/; do
+    [ -f "$dir/SKILL.md" ] || continue
+    found=1
+    name="$(basename "$dir")"
+    target="$CLAUDE_SKILLS_DIR/$name"
+    if [ -e "$target" ] && [ ! -L "$target" ]; then
+      warn "$name: $target is a real folder; move it into My-AI-Initial-Skills/agents/skills to manage it"
+      continue
+    fi
+    run ln -sfn "${dir%/}" "$target"
+    ok "$name"
+  done
+  [ "$found" = 1 ] || ok "none yet (add folders to $AGENTS_HOME/skills/)"
+}
+
+# Only literal-looking keys are blocked; ${env:VAR} references are the intended pattern.
+mcp_has_literal_secrets() {
+  grep -noE '"(sk-|ghp_|gho_|xox[abp]-|AIza)[A-Za-z0-9_-]{10,}|"[A-Za-z0-9_-]{40,}"' "$1"
+}
+
+link_mcp() {
+  local src="$AGENTS_HOME/mcp/cursor-mcp.json" dest="$CURSOR_DIR/mcp.json"
+  section "Cursor MCP config"
+  if [ ! -f "$src" ]; then
+    ok "not managed (add $src to manage it)"
+    return
+  fi
+  if mcp_has_literal_secrets "$src" >/dev/null; then
+    fail "$src contains what look like literal keys; move them to ~/.cursor/.env.mcp first:"
+    mcp_has_literal_secrets "$src" | sed 's/^/      /'
+    return 1
+  fi
+  if [ -e "$dest" ] && [ ! -L "$dest" ]; then
+    run cp "$dest" "$dest.bak-$(date +%Y%m%d-%H%M%S)"
+  fi
+  run ln -sfn "$src" "$dest"
+  ok "~/.cursor/mcp.json → this folder"
+}
+
+link_self() {
+  section "agents command"
+  run mkdir -p "$(dirname "$BIN_LINK")"
+  run ln -sfn "$AGENTS_HOME/bin/agents" "$BIN_LINK"
+  ok "$BIN_LINK"
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) warn "~/.local/bin is not on PATH; add: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+  esac
+}
+
+remind_cursor_plugins() {
+  section "Cursor plugins (manual)"
+  local p
+  for p in "${CURSOR_PLUGINS[@]}"; do
+    if [ -d "$CURSOR_PLUGIN_CACHE/$p" ]; then
+      ok "$p"
+    else
+      warn "$p missing: in Cursor, type /add-plugin $p in Agent chat (covers IDE + CLI)"
+    fi
+  done
+}
+
+# --- commands ---------------------------------------------------------------
+
+cmd_install() {
+  link_self
+  install_matt_cursor
+  install_claude
+  link_personal_skills
+  link_mcp
+  remind_cursor_plugins
+  printf '\nDone. Restart Cursor and Claude Code to pick up changes. Run `agents status` to verify.\n'
+}
+
+cmd_update() {
+  section "Updating"
+  have npx && run npx -y skills@latest update -g -y
+  if have claude; then
+    run claude plugin marketplace update
+    local entry
+    for entry in "${CLAUDE_PLUGINS[@]}"; do
+      run claude plugin update "$entry"
+    done
+  fi
+  ok "Cursor marketplace plugins update themselves"
+}
+
+cmd_link() {
+  link_personal_skills
+  link_mcp
+}
+
+newest_plugin_version() {
+  local dir="$CURSOR_PLUGIN_CACHE/$1" latest
+  latest="$(ls -t "$dir" 2>/dev/null | head -1)"
+  [ -n "$latest" ] && sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$dir/$latest/plugin.json" 2>/dev/null | head -1
+}
+
+list_skill_names() {
+  local dir="$1" label="$2" d
+  for d in "$dir"/*/; do
+    [ -f "$d/SKILL.md" ] && printf '%s\t%s\n' "$(basename "$d")" "$label"
+  done
+  return 0
+}
+
+cmd_status() {
+  local name have_count=0 missing=""
+
+  section "Cursor IDE + CLI"
+  for name in "${MATT_SKILLS[@]}"; do
+    if [ -f "$GLOBAL_AGENT_SKILLS_DIR/$name/SKILL.md" ]; then
+      have_count=$((have_count + 1))
+    else
+      missing="$missing $name"
+    fi
+  done
+  if [ -z "$missing" ]; then
+    ok "Matt Pocock skills: $have_count/${#MATT_SKILLS[@]}"
+  else
+    fail "Matt Pocock skills: $have_count/${#MATT_SKILLS[@]} (missing:$missing)"
+  fi
+  local p v
+  for p in "${CURSOR_PLUGINS[@]}"; do
+    v="$(newest_plugin_version "$p" || true)"
+    if [ -n "$v" ]; then ok "plugin $p v$v"; else fail "plugin $p not installed (/add-plugin $p)"; fi
+  done
+  if [ -d "$CURSOR_PLUGIN_CACHE/pstack" ]; then
+    if ls "$CURSOR_DIR/rules"/pstack-models* >/dev/null 2>&1; then
+      ok "/setup-pstack has been run"
+    else
+      warn "/setup-pstack not run yet (every role uses its default model)"
+    fi
+  fi
+
+  section "Claude Code"
+  if have claude; then
+    local plugins entry
+    plugins="$(claude plugin list 2>/dev/null || true)"
+    for entry in "${CLAUDE_PLUGINS[@]}"; do
+      if printf '%s' "$plugins" | grep -q "❯ $entry\$"; then ok "$entry"; else fail "$entry not installed"; fi
+    done
+  else
+    warn "claude not installed"
+  fi
+
+  section "MCP"
+  if [ -L "$CURSOR_DIR/mcp.json" ]; then
+    ok "~/.cursor/mcp.json managed by this folder"
+  elif [ -f "$AGENTS_HOME/mcp/cursor-mcp.json" ]; then
+    warn "~/.cursor/mcp.json is a regular file again (Cursor may have rewritten it); run: agents link"
+  else
+    ok "~/.cursor/mcp.json local only (not managed)"
+  fi
+
+  section "Same skill name in more than one place"
+  local dupes pstack_dir
+  pstack_dir="$CURSOR_PLUGIN_CACHE/pstack/$(ls -t "$CURSOR_PLUGIN_CACHE/pstack" 2>/dev/null | head -1)"
+  dupes="$({
+    list_skill_names "$GLOBAL_AGENT_SKILLS_DIR" "~/.agents/skills"
+    list_skill_names "$CURSOR_DIR/skills" "~/.cursor/skills"
+    list_skill_names "$CLAUDE_SKILLS_DIR" "~/.claude/skills"
+    list_skill_names "$pstack_dir/skills" "pstack plugin"
+  } | sort | awk -F'\t' '
+      $1 == prev { out[$1] = out[$1] ", " $2; n[$1]++; next }
+      { out[$1] = $2; n[$1] = 1; prev = $1 }
+      END { for (k in n) if (n[k] > 1) print k ": " out[k] }' | sort)"
+  if [ -n "$dupes" ]; then
+    printf '%s\n' "$dupes" | while IFS= read -r line; do warn "$line"; done
+  else
+    ok "none"
+  fi
+}
+
+usage() {
+  cat <<EOF
+agents — sync agent skills, plugins and MCP config across machines
+
+  agents install   install everything in manifest.sh (safe to re-run)
+  agents update    update installed skills and plugins
+  agents status    show what is installed and what is missing
+  agents link      relink personal skills and MCP config only
+
+  --dry-run        print commands instead of running them
+Manifest: $AGENTS_HOME/manifest.sh
+EOF
+}
+
+main() {
+  local cmd="${1:-help}"
+  [ $# -gt 0 ] && shift
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      --dry-run) DRY_RUN=1 ;;
+      *) die "unknown option: $arg" ;;
+    esac
+  done
+  case "$cmd" in
+    install) cmd_install ;;
+    update)  cmd_update ;;
+    status)  cmd_status ;;
+    link)    cmd_link ;;
+    help|-h|--help) usage ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+main "$@"
