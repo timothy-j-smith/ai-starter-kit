@@ -86,7 +86,14 @@ install_claude() {
 link_personal_skills() {
   section "My own skills (this folder → ~/.claude/skills)"
   run mkdir -p "$CLAUDE_SKILLS_DIR"
-  local found=0 dir name target
+  local found=0 dir name target link
+  for link in "$CLAUDE_SKILLS_DIR"/*; do
+    if [ -L "$link" ] && [ ! -e "$link" ]; then
+      case "$(readlink "$link")" in
+        "$AGENTS_HOME"/*) run rm "$link"; ok "removed old $(basename "$link")" ;;
+      esac
+    fi
+  done
   for dir in "$AGENTS_HOME"/skills/*/; do
     [ -f "$dir/SKILL.md" ] || continue
     found=1

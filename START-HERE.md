@@ -1,6 +1,6 @@
 # My AI Initial Skills Repo (Matt + pstack)
 
-Your plain-English guide. Open it any time by typing **`/start-here`** in Cursor or Claude Code.
+Your plain-English guide. In any new Cursor or Claude Code chat, type **`/timothy-start`** to see where you are, and **`/timothy-update`** to save what you finished.
 
 This folder is your **starter kit**: the skills I begin with on all three Macs. Later I'll copy pieces of it into my own kits, one for Work and one for Novel Writing.
 
@@ -16,6 +16,19 @@ This folder is your **starter kit**: the skills I begin with on all three Macs. 
 | 4. Make my own skill | Build one together, step by step | ⬜ |
 | 5. New fiction writing system | Built fresh, using what I've learned | ⬜ |
 | Later | My "ecosystem": me in charge, working with an orchestrator agent | ⬜ |
+
+## Recent progress
+
+Newest first. `/timothy-update` adds a line here.
+
+## When to use my two commands
+
+| Command | Use it | Skip it |
+|---|---|---|
+| `/timothy-start` | At the start of a work session, or whenever I'm unsure what's next | In the middle of a task I already understand |
+| `/timothy-update` | At the end of a chat where I finished a step or made a decision I want to remember | Quick questions, experiments, private one-off chats, or chats where nothing got finished |
+
+Nothing is saved unless I type `/timothy-update` and say yes, so skipping it is always safe.
 
 ---
 
@@ -38,7 +51,7 @@ Open the **Terminal** app on the other Mac and paste these one at a time:
    If it says "not logged in" or `gh` isn't found: `brew install gh`, then `gh auth login`, and choose GitHub.com → HTTPS → Login with a web browser.
 2. Make a private copy of this kit in that GitHub account and install everything:
    `cd ~ && gh repo create my-ai-initial-skills --private --template timothy-j-smith/ai-starter-kit --clone && mv my-ai-initial-skills My-AI-Initial-Skills && ~/My-AI-Initial-Skills/install.sh`
-3. Quit and reopen Cursor and Claude Code. Type `/start-here` in a chat.
+3. Quit and reopen Cursor and Claude Code. Type `/timothy-start` in a chat.
 
 ### Every Mac: one manual step in Cursor
 
@@ -46,7 +59,7 @@ In a Cursor chat, type `/poteto-help`. If nothing shows up, type `/add-plugin ps
 
 ---
 
-## The few commands I need
+## Commands I need
 
 Type these in the **Terminal** app:
 
@@ -60,7 +73,8 @@ Type these in a **Cursor or Claude Code chat**:
 
 | Type this | What it does |
 |---|---|
-| `/start-here` | Opens this guide and tells me my next step |
+| `/timothy-start` | Shows where I am, what I did last time, and my next step |
+| `/timothy-update` | Saves what I finished in this chat |
 | `/ask-matt` | "Which of Matt's skills should I use for this?" |
 | `/poteto-help` | "Which of Lauren's skills should I use for this?" |
 
